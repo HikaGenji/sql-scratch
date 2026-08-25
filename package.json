@@ -6,9 +6,12 @@
   "description": "QuackPad — a modern web-based SQL IDE powered by DuckDB-WASM with natural-language querying via an in-browser LLM",
   "scripts": {
     "dev": "vite",
+    "dev:server": "tsx watch server/index.ts",
     "build": "tsc -b && vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start": "node dist-server/index.js",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit && tsc -p tsconfig.server.json --noEmit"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.0",
@@ -18,16 +21,28 @@
     "@codemirror/state": "^6.4.0",
     "@codemirror/view": "^6.34.0",
     "@duckdb/duckdb-wasm": "^1.29.0",
+    "@duckdb/node-api": "^1.5.5-r.4",
     "@lezer/highlight": "^1.2.0",
     "@mlc-ai/web-llm": "^0.2.79",
+    "compression": "^1.8.1",
+    "cookie-parser": "^1.4.7",
+    "express": "^4.22.2",
+    "mysql2": "^3.24.2",
+    "pg": "^8.23.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^5.0.0"
   },
   "devDependencies": {
+    "@types/compression": "^1.8.1",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^4.17.25",
+    "@types/node": "^26.3.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
+    "tsx": "^4.23.12",
     "typescript": "^5.5.3",
     "vite": "^5.4.0"
   }

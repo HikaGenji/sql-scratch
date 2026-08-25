@@ -3,5 +3,22 @@ services:
     build: .
     image: quackpad
     ports:
-      - "8080:80"
+      - "8080:8080"
+    volumes:
+      # Persists database connections (data/connections.json)
+      - ./data:/app/data
+    environment:
+      # Uncomment to require a login:
+      # QUACKPAD_PASSWORD: change-me
+      QUACKPAD_MAX_ROWS: "10000"
     restart: unless-stopped
+
+  # Example database to try external connections against:
+  # postgres:
+  #   image: postgres:16-alpine
+  #   environment:
+  #     POSTGRES_USER: quack
+  #     POSTGRES_PASSWORD: quackpw
+  #     POSTGRES_DB: demo
+  #   ports:
+  #     - "5432:5432"

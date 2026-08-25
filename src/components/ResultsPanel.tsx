@@ -57,6 +57,7 @@ export default function ResultsPanel({ result, error, running }: Props) {
       <div className="results-toolbar">
         <span className="results-meta">
           {result.rowCount.toLocaleString()} row{result.rowCount === 1 ? '' : 's'} · {result.durationMs.toFixed(1)} ms
+          {result.truncated ? ' · truncated at server row limit' : ''}
         </span>
         <div className="results-actions">
           <div className="segmented">

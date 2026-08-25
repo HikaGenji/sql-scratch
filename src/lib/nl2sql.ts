@@ -100,12 +100,18 @@ function extractSQL(text: string): string {
   return sql.trim().replace(/;\s*$/, '') + ';';
 }
 
+export type NLDialect = 'DuckDB' | 'PostgreSQL' | 'MySQL';
+
 /** Translate with the in-browser LLM. Requires loadModel() to have completed. */
-export async function llmTranslate(question: string, schema: TableInfo[]): Promise<string> {
+export async function llmTranslate(
+  question: string,
+  schema: TableInfo[],
+  dialect: NLDialect = 'DuckDB',
+): Promise<string> {
   if (!engine) throw new Error('Model not loaded');
   const system = [
-    'You are an expert DuckDB SQL generator.',
-    'Given a database schema and a question, reply with ONE valid DuckDB SQL query and nothing else.',
+    `You are an expert ${dialect} SQL generator.`,
+    `Given a database schema and a question, reply with ONE valid ${dialect} SQL query and nothing else.`,
     'No explanations, no markdown fences, just the SQL statement.',
     'Use only tables and columns from the schema. Prefer explicit JOINs and lowercase keywords are fine.',
     '',
@@ -189,13 +195,19 @@ function findColumn(question: string, table: TableInfo, kind?: 'numeric' | 'date
  * Heuristic NL→SQL: covers the common "show / count / top N / average / group by"
  * shapes so natural language works even before (or without) the LLM.
  */
-export function heuristicTranslate(question: string, schema: TableInfo[]): string | null {
+export function heuristicTranslate(
+  question: string,
+  schema: TableInfo[],
+  dialect: NLDialect = 'DuckDB',
+): string | null {
   const q = question.toLowerCase().trim();
   if (!q || schema.length === 0) return null;
   const tables = findTables(q, schema);
   if (tables.length === 0) return null;
+  const qc = dialect === 'MySQL' ? '`' : '"';
+  const qi = (name: string) => `${qc}${name}${qc}`;
   const t = tables[0].table;
-  const tn = `"${t.name}"`;
+  const tn = qi(t.name);
 
   const limitMatch = q.match(/\b(?:top|first|limit)\s+(\d+)/);
   const limit = limitMatch ? parseInt(limitMatch[1], 10) : null;
@@ -206,7 +218,7 @@ export function heuristicTranslate(question: string, schema: TableInfo[]): strin
     if (groupCol) {
       const col = findColumn(groupCol[1], t);
       if (col) {
-        return `SELECT "${col}", count(*) AS count\nFROM ${tn}\nGROUP BY "${col}"\nORDER BY count DESC;`;
+        return `SELECT ${qi(col)}, count(*) AS count\nFROM ${tn}\nGROUP BY ${qi(col)}\nORDER BY count DESC;`;
       }
     }
     return `SELECT count(*) AS count FROM ${tn};`;
@@ -222,10 +234,10 @@ export function heuristicTranslate(question: string, schema: TableInfo[]): strin
       if (groupCol) {
         const gcol = findColumn(groupCol[1], t);
         if (gcol) {
-          return `SELECT "${gcol}", ${fn}("${col}") AS ${fn}_${col}\nFROM ${tn}\nGROUP BY "${gcol}"\nORDER BY ${fn}_${col} DESC;`;
+          return `SELECT ${qi(gcol)}, ${fn}(${qi(col)}) AS ${fn}_${col}\nFROM ${tn}\nGROUP BY ${qi(gcol)}\nORDER BY ${fn}_${col} DESC;`;
         }
       }
-      return `SELECT ${fn}("${col}") AS ${fn}_${col} FROM ${tn};`;
+      return `SELECT ${fn}(${qi(col)}) AS ${fn}_${col} FROM ${tn};`;
     }
   }
 
@@ -233,7 +245,7 @@ export function heuristicTranslate(question: string, schema: TableInfo[]): strin
   if (limit && /\bby\b/.test(q)) {
     const col = findColumn(q.split(/\bby\b/)[1] ?? '', t) ?? findColumn(q, t, 'numeric');
     if (col) {
-      return `SELECT *\nFROM ${tn}\nORDER BY "${col}" DESC\nLIMIT ${limit};`;
+      return `SELECT *\nFROM ${tn}\nORDER BY ${qi(col)} DESC\nLIMIT ${limit};`;
     }
   }
 
@@ -241,7 +253,7 @@ export function heuristicTranslate(question: string, schema: TableInfo[]): strin
   if (/\b(recent|latest|newest|last)\b/.test(q)) {
     const dcol = findColumn(q, t, 'date');
     if (dcol) {
-      return `SELECT *\nFROM ${tn}\nORDER BY "${dcol}" DESC\nLIMIT ${limit ?? 20};`;
+      return `SELECT *\nFROM ${tn}\nORDER BY ${qi(dcol)} DESC\nLIMIT ${limit ?? 20};`;
     }
   }
 

@@ -10,6 +10,8 @@ export interface QueryResult {
   rows: unknown[][];
   rowCount: number;
   durationMs: number;
+  /** Set by the backend when a remote result was capped at the server row limit. */
+  truncated?: boolean;
 }
 
 export interface ColumnInfo {

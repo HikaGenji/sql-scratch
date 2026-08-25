@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from '@codemirror/view';
 import { EditorState, Compartment } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { sql, PostgreSQL } from '@codemirror/lang-sql';
+import { sql, PostgreSQL, MySQL } from '@codemirror/lang-sql';
 import { autocompletion, closeBrackets } from '@codemirror/autocomplete';
 import { bracketMatching, syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -35,14 +35,17 @@ const highlight = HighlightStyle.define([
   { tag: tags.function(tags.variableName), color: '#93c5fd' },
 ]);
 
+export type SQLDialectName = 'duckdb' | 'postgres' | 'mysql';
+
 interface Props {
   value: string;
   schema: TableInfo[];
+  dialect?: SQLDialectName;
   onChange(sql: string): void;
   onRun(selection?: string): void;
 }
 
-export default function SQLEditor({ value, schema, onChange, onRun }: Props) {
+export default function SQLEditor({ value, schema, dialect = 'duckdb', onChange, onRun }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const sqlCompartment = useRef(new Compartment());
@@ -80,7 +83,7 @@ export default function SQLEditor({ value, schema, onChange, onRun }: Props) {
           ...defaultKeymap,
           ...historyKeymap,
         ]),
-        sqlCompartment.current.of(makeSqlExt(schema)),
+        sqlCompartment.current.of(makeSqlExt(schema, dialect)),
         syntaxHighlighting(highlight),
         editorTheme,
         EditorView.updateListener.of((update) => {
@@ -106,20 +109,24 @@ export default function SQLEditor({ value, schema, onChange, onRun }: Props) {
     }
   }, [value]);
 
-  // Keep autocomplete schema fresh
+  // Keep autocomplete schema and dialect fresh
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: sqlCompartment.current.reconfigure(makeSqlExt(schema)),
+      effects: sqlCompartment.current.reconfigure(makeSqlExt(schema, dialect)),
     });
-  }, [schema]);
+  }, [schema, dialect]);
 
   return <div className="sql-editor" ref={containerRef} />;
 }
 
-function makeSqlExt(schema: TableInfo[]) {
+function makeSqlExt(schema: TableInfo[], dialect: SQLDialectName) {
   const schemaMap: Record<string, string[]> = {};
   for (const t of schema) {
     schemaMap[t.name] = t.columns.map((c) => c.name);
   }
-  return sql({ dialect: PostgreSQL, schema: schemaMap, upperCaseKeywords: false });
+  return sql({
+    dialect: dialect === 'mysql' ? MySQL : PostgreSQL,
+    schema: schemaMap,
+    upperCaseKeywords: false,
+  });
 }

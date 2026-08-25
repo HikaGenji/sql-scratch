@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useStore } from '../store';
+import { LOCAL_CONNECTION_ID, useStore } from '../store';
+import type { NLDialect } from '../lib/nl2sql';
 import { heuristicTranslate, isModelReady, isWebGPUAvailable, llmTranslate, loadModel, NL_MODEL_ID } from '../lib/nl2sql';
 
 interface Props {
@@ -8,7 +9,11 @@ interface Props {
 
 export default function NLBar({ onSQL }: Props) {
   const [question, setQuestion] = useState('');
-  const schema = useStore((s) => s.schema);
+  const tabs = useStore((s) => s.tabs);
+  const activeTabId = useStore((s) => s.activeTabId);
+  const connections = useStore((s) => s.connections);
+  const localSchema = useStore((s) => s.schema);
+  const remoteSchemas = useStore((s) => s.remoteSchemas);
   const nlStatus = useStore((s) => s.nlStatus);
   const nlProgressText = useStore((s) => s.nlProgressText);
   const nlProgress = useStore((s) => s.nlProgress);
@@ -16,6 +21,16 @@ export default function NLBar({ onSQL }: Props) {
   const setNL = useStore((s) => s.setNL);
   const setNLBusy = useStore((s) => s.setNLBusy);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const connectionId = tabs.find((t) => t.id === activeTabId)?.connectionId ?? LOCAL_CONNECTION_ID;
+  const conn = connections.find((c) => c.id === connectionId);
+  const schema = connectionId === LOCAL_CONNECTION_ID ? localSchema : remoteSchemas[connectionId] ?? [];
+  const dialect: NLDialect =
+    connectionId === LOCAL_CONNECTION_ID || conn?.type === 'duckdb'
+      ? 'DuckDB'
+      : conn?.type === 'mysql'
+        ? 'MySQL'
+        : 'PostgreSQL';
 
   const webgpu = isWebGPUAvailable();
 
@@ -30,10 +45,10 @@ export default function NLBar({ onSQL }: Props) {
     setNLBusy(true);
     try {
       if (isModelReady()) {
-        const sql = await llmTranslate(q, schema);
+        const sql = await llmTranslate(q, schema, dialect);
         onSQL(`-- ${q}\n${sql}`, true);
       } else {
-        const sql = heuristicTranslate(q, schema);
+        const sql = heuristicTranslate(q, schema, dialect);
         if (sql) {
           onSQL(`-- ${q}\n-- (rule-based translation${webgpu ? ' — enable the AI model for harder questions' : ''})\n${sql}`, true);
         } else {
@@ -57,7 +72,7 @@ export default function NLBar({ onSQL }: Props) {
       <input
         className="nl-input"
         type="text"
-        placeholder='Ask in plain English — e.g. "revenue by country" or "top 5 products by price"'
+        placeholder={`Ask in plain English — generates ${dialect} SQL for ${conn?.name ?? 'the local database'}`}
         value={question}
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') void ask(); }}

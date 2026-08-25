@@ -2,11 +2,16 @@ import { create } from 'zustand';
 import type { QueryResult, TableInfo } from './lib/duckdb';
 import { getSchema, runQuery } from './lib/duckdb';
 import type { NLEngineStatus } from './lib/nl2sql';
+import type { BackendStatus, ServerConnection } from './lib/api';
+import * as api from './lib/api';
+
+export const LOCAL_CONNECTION_ID = 'local';
 
 export interface QueryTab {
   id: string;
   title: string;
   sql: string;
+  connectionId: string;
   result: QueryResult | null;
   error: string | null;
   running: boolean;
@@ -27,12 +32,18 @@ export interface HistoryEntry {
   durationMs: number;
   rowCount: number;
   ok: boolean;
+  connectionName?: string;
 }
 
 interface AppState {
   ready: boolean;
   initError: string | null;
+  /** Schema of the in-browser DuckDB database. */
   schema: TableInfo[];
+  /** Schemas of server-side connections, keyed by connection id. */
+  remoteSchemas: Record<string, TableInfo[]>;
+  backend: BackendStatus | null;
+  connections: ServerConnection[];
   tabs: QueryTab[];
   activeTabId: string;
   savedQueries: SavedQuery[];
@@ -43,11 +54,18 @@ interface AppState {
   nlBusy: boolean;
 
   setReady(ready: boolean, error?: string | null): void;
+  initBackend(): Promise<void>;
+  setAuthenticated(): void;
+  loadConnections(): Promise<void>;
   refreshSchema(): Promise<void>;
-  addTab(sql?: string, title?: string): string;
+  loadRemoteSchema(connectionId: string): Promise<void>;
+  schemaFor(connectionId: string): TableInfo[];
+  connectionName(connectionId: string): string;
+  addTab(sql?: string, title?: string, connectionId?: string): string;
   closeTab(id: string): void;
   setActiveTab(id: string): void;
   updateTabSql(id: string, sql: string): void;
+  setTabConnection(id: string, connectionId: string): void;
   renameTab(id: string, title: string): void;
   runTab(id: string, sqlOverride?: string): Promise<void>;
   saveQuery(name: string, sql: string): void;
@@ -86,6 +104,9 @@ export const useStore = create<AppState>((set, get) => ({
   ready: false,
   initError: null,
   schema: [],
+  remoteSchemas: {},
+  backend: null,
+  connections: [],
   tabs: [],
   activeTabId: '',
   savedQueries: loadLS<SavedQuery[]>(LS_SAVED, []),
@@ -99,6 +120,29 @@ export const useStore = create<AppState>((set, get) => ({
     set({ ready, initError: error });
   },
 
+  async initBackend() {
+    const backend = await api.detectBackend();
+    set({ backend });
+    if (backend && (!backend.authRequired || backend.authenticated)) {
+      await get().loadConnections();
+    }
+  },
+
+  setAuthenticated() {
+    const backend = get().backend;
+    if (backend) set({ backend: { ...backend, authenticated: true } });
+    void get().loadConnections();
+  },
+
+  async loadConnections() {
+    try {
+      const connections = await api.listConnections();
+      set({ connections });
+    } catch (err) {
+      console.error('Failed to load connections', err);
+    }
+  },
+
   async refreshSchema() {
     try {
       const schema = await getSchema();
@@ -108,13 +152,39 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  addTab(sql = '', title) {
+  async loadRemoteSchema(connectionId) {
+    try {
+      const schema = await api.remoteSchema(connectionId);
+      set((s) => ({ remoteSchemas: { ...s.remoteSchemas, [connectionId]: schema } }));
+    } catch (err) {
+      console.error('Failed to load remote schema', err);
+      set((s) => ({ remoteSchemas: { ...s.remoteSchemas, [connectionId]: [] } }));
+    }
+  },
+
+  schemaFor(connectionId) {
+    return connectionId === LOCAL_CONNECTION_ID
+      ? get().schema
+      : get().remoteSchemas[connectionId] ?? [];
+  },
+
+  connectionName(connectionId) {
+    if (connectionId === LOCAL_CONNECTION_ID) return 'Local DuckDB';
+    return get().connections.find((c) => c.id === connectionId)?.name ?? 'unknown';
+  },
+
+  addTab(sql = '', title, connectionId) {
     const id = uid();
     const n = get().tabs.length + 1;
+    const activeConn =
+      connectionId ??
+      get().tabs.find((t) => t.id === get().activeTabId)?.connectionId ??
+      LOCAL_CONNECTION_ID;
     const tab: QueryTab = {
       id,
       title: title ?? `Query ${n}`,
       sql,
+      connectionId: activeConn,
       result: null,
       error: null,
       running: false,
@@ -144,6 +214,13 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, sql } : t)) }));
   },
 
+  setTabConnection(id, connectionId) {
+    set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, connectionId } : t)) }));
+    if (connectionId !== LOCAL_CONNECTION_ID && !get().remoteSchemas[connectionId]) {
+      void get().loadRemoteSchema(connectionId);
+    }
+  },
+
   renameTab(id, title) {
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, title } : t)) }));
   },
@@ -153,26 +230,38 @@ export const useStore = create<AppState>((set, get) => ({
     if (!tab || tab.running) return;
     const sql = (sqlOverride ?? tab.sql).trim();
     if (!sql) return;
+    const connectionId = tab.connectionId;
 
     set((s) => ({
       tabs: s.tabs.map((t) => (t.id === id ? { ...t, running: true, error: null } : t)),
     }));
 
     const started = Date.now();
+    const record = (durationMs: number, rowCount: number, ok: boolean) => {
+      const entry: HistoryEntry = {
+        id: uid(), sql, at: started, durationMs, rowCount, ok,
+        connectionName: get().connectionName(connectionId),
+      };
+      const history = [entry, ...get().history].slice(0, 200);
+      set({ history });
+      saveLS(LS_HISTORY, history);
+    };
+
     try {
-      const result = await runQuery(sql);
+      const result =
+        connectionId === LOCAL_CONNECTION_ID
+          ? await runQuery(sql)
+          : await api.remoteQuery(connectionId, sql);
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === id ? { ...t, running: false, result, error: null, lastRunSql: sql } : t,
         ),
       }));
-      const entry: HistoryEntry = {
-        id: uid(), sql, at: started, durationMs: result.durationMs, rowCount: result.rowCount, ok: true,
-      };
-      const history = [entry, ...get().history].slice(0, 200);
-      set({ history });
-      saveLS(LS_HISTORY, history);
-      if (DDL_RE.test(sql)) await get().refreshSchema();
+      record(result.durationMs, result.rowCount, true);
+      if (DDL_RE.test(sql)) {
+        if (connectionId === LOCAL_CONNECTION_ID) await get().refreshSchema();
+        else await get().loadRemoteSchema(connectionId);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       set((s) => ({
@@ -180,12 +269,7 @@ export const useStore = create<AppState>((set, get) => ({
           t.id === id ? { ...t, running: false, error: message, lastRunSql: sql } : t,
         ),
       }));
-      const entry: HistoryEntry = {
-        id: uid(), sql, at: started, durationMs: Date.now() - started, rowCount: 0, ok: false,
-      };
-      const history = [entry, ...get().history].slice(0, 200);
-      set({ history });
-      saveLS(LS_HISTORY, history);
+      record(Date.now() - started, 0, false);
     }
   },
 
