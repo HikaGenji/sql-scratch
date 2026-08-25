@@ -38,6 +38,20 @@ npm run build      # type-check + production build to dist/
 npm run preview    # serve the production build locally
 ```
 
+## Run standalone with Docker
+
+```bash
+docker build -t quackpad .
+docker run -p 8080:80 quackpad
+# or:
+docker compose up -d
+```
+
+Then open http://localhost:8080. The image is a two-stage build: Node compiles the app,
+then nginx serves the static bundle (~40 MB of it is the DuckDB WASM engine) with the
+correct `application/wasm` MIME type, gzip, SPA routing, and immutable caching for
+hashed assets. Everything except the optional NL model works fully offline once loaded.
+
 ## Deployment
 
 The build is a fully static site — deploy `dist/` to GitHub Pages, Vercel, Netlify, or any
