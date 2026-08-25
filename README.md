@@ -47,7 +47,18 @@ docker run -p 8080:80 quackpad
 docker compose up -d
 ```
 
-Then open http://localhost:8080. The image is a two-stage build: Node compiles the app,
+Then open http://localhost:8080.
+
+A prebuilt multi-arch image (amd64 + arm64) is published by CI to GitHub Container Registry:
+
+```bash
+docker run -p 8080:80 ghcr.io/hikagenji/quackpad:latest
+```
+
+The `docker-publish.yml` workflow also pushes to **Docker Hub** if the repo secrets
+`DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` are set, and to **public AWS ECR** if
+`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `ECR_PUBLIC_ALIAS` are set
+(create the public repository named `quackpad` in us-east-1 first). The image is a two-stage build: Node compiles the app,
 then nginx serves the static bundle (~40 MB of it is the DuckDB WASM engine) with the
 correct `application/wasm` MIME type, gzip, SPA routing, and immutable caching for
 hashed assets. Everything except the optional NL model works fully offline once loaded.
